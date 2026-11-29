@@ -1,212 +1,150 @@
-import { join, dirname } from 'path';
-import { createRequire } from 'module';
-import { fileURLToPath } from 'url';
-import { setupMaster, fork } from 'cluster';
-import { watchFile, unwatchFile, existsSync } from 'fs';
-import yargs from 'yargs';
-import { execSync } from 'child_process';
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
+const pino = require('pino');
+const readline = require('readline');
 
-process.env.SUPPRESS_BANNER = 'true';
+const OWNER_NUMBER = '639758278425';
+const OWNER_JID = OWNER_NUMBER + '@s.whatsapp.net';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const require = createRequire(__dirname);
-
-const checkAndInstallModules = () => {
-  const nodeModulesPath = join(__dirname, 'node_modules');
-  
-  if (!existsSync(nodeModulesPath)) {
-    console.clear();
-    console.log('\n\n');
-    console.log('\x1b[31m' + '═'.repeat(70) + '\x1b[0m');
-    console.log('\x1b[33m\n   Bro e senza moduli come avvi il bot? \x1b[0m');
-    console.log('\x1b[36m   Menomale che ci sono io! 😎\x1b[0m\n');
-    console.log('\x1b[31m' + '═'.repeat(70) + '\x1b[0m');
-    console.log('\n\x1b[35m⚡ Installazione moduli in corso...\x1b[0m\n');
-    
-    try {
-      execSync('npm install', { stdio: 'inherit' });
-      console.log('\n\x1b[32m✓ Moduli installati con successo!\x1b[0m');
-      console.log('\x1b[36m🚀 Avvio del bot...\x1b[0m\n');
-    } catch (error) {
-      console.error('\n\x1b[31m✖ Errore durante l\'installazione dei moduli\x1b[0m');
-      process.exit(1);
-    }
-  }
+let settings = {
+    gruppi: true,
+    priv: true,
+    tagRespond: true
 };
 
-checkAndInstallModules();
+let firstPrivate = new Set();
 
-const { name, author } = require(join(__dirname, './package.json'));
+const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+const question = (q) => new Promise(res => rl.question(q, res));
 
-let cfonts;
-try {
-  cfonts = (await import('cfonts')).default;
-} catch (e) {
-  console.error('Errore caricamento cfonts, reinstallazione...');
-  execSync('npm install', { stdio: 'inherit' });
-  cfonts = (await import('cfonts')).default;
-}
+const MENU_TEXT = `🌑 *EPCLISE-BOT - NELL'OMBRA*
 
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+- .on - Risveglia tutto
+- .off - Addormenta tutto
+- .on normale - Come .on
+- .off normale - Come .off
 
-const typeWriterBig = async (text, delay = 100) => {
-  let current = '';
-  for (let char of text) {
-    current += char;
-    console.clear();
-    console.log('\n\n');
-    cfonts.say(current, {
-      font: 'block',
-      align: 'center',
-      gradient: ['red', 'magenta', 'cyan'],
-      transitionGradient: true,
+*Gruppi:*
+- .on gruppi - Risponde ai tag
+- .off gruppi - Non risponde ai tag
+- .yr - Yes Respond ai tag
+- .nr - Not Respond ai tag
+
+*Privati:*
+- .on priv - Risponde ai nuovi privati
+- .off priv - Non risponde ai nuovi privati
+
+- .menu - Questo grimorio
+- .stato - Vedi se è sveglio o dorme`;
+
+async function start() {
+    const { state, saveCreds } = await useMultiFileAuthState('session');
+    const { version } = await fetchLatestBaileysVersion();
+
+    const sock = makeWASocket({
+        version,
+        auth: state,
+        logger: pino({ level: 'silent' }),
+        printQRInTerminal: false,
+        browser: ['Epclise-Bot', 'Chrome', '1.0']
     });
-    await sleep(delay);
-  }
-};
 
-const loading = async (text, duration = 1000) => {
-  const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-  const startTime = Date.now();
-  let i = 0;
-  
-  return new Promise(resolve => {
-    const interval = setInterval(() => {
-      process.stdout.write(`\r\x1b[35m${frames[i]} \x1b[36m${text}\x1b[0m`);
-      i = (i + 1) % frames.length;
-      
-      if (Date.now() - startTime >= duration) {
-        clearInterval(interval);
-        process.stdout.write(`\r\x1b[32m✓ \x1b[36m${text}\x1b[0m\n`);
-        resolve();
-      }
-    }, 60);
-  });
-};
-
-const progressBar = async (label, duration = 1200) => {
-  const barLength = 40;
-  const steps = 50;
-  const stepDuration = duration / steps;
-  
-  for (let i = 0; i <= steps; i++) {
-    const filled = Math.floor((i / steps) * barLength);
-    const empty = barLength - filled;
-    const bar = '█'.repeat(filled) + '░'.repeat(empty);
-    const percent = Math.floor((i / steps) * 100);
-    process.stdout.write(`\r\x1b[36m${label} \x1b[35m[${bar}] \x1b[33m${percent}%\x1b[0m`);
-    await sleep(stepDuration);
-  }
-  console.log();
-};
-
-const pulse = async (text, times = 3) => {
-  const colors = ['\x1b[31m', '\x1b[33m', '\x1b[35m', '\x1b[36m'];
-  for (let i = 0; i < times; i++) {
-    for (let color of colors) {
-      process.stdout.write(`\r${color}${text}\x1b[0m`);
-      await sleep(60);
+    // PAIRING CODE
+    if (!sock.authState.creds.registered) {
+        const num = await question('Inserisci numero bot (senza +): ');
+        const code = await sock.requestPairingCode(num.trim());
+        console.log('PAIRING CODE:', code);
     }
-  }
-  console.log();
-};
 
-const typeWriter = async (text, delay = 25, color = '\x1b[36m') => {
-  const reset = '\x1b[0m';
-  for (let char of text) {
-    process.stdout.write(color + char + reset);
-    await sleep(delay);
-  }
-  console.log();
-};
+    sock.ev.on('creds.update', saveCreds);
 
-async function epicStartup() {
-  console.clear();
-  
-  await sleep(300);
-  
-  await typeWriterBig('333\nBOT V10.3\n2026', 120);
-  
-  await sleep(400);
-  
-  console.log('\n');
-  await typeWriter('                           Ultimo Aggiornamento: 13/09/2026', 40, '\x1b[33m');
-  
-  console.log('\n');
-  await typeWriter('                          Edit by Gab, Lucifero & 333 Staff', 35, '\x1b[36m');
-  
-  console.log('\n\n');
-  console.log('\x1b[90m' + '━'.repeat(70) + '\x1b[0m');
-  console.log('\n');
-  
-  await progressBar('Caricamento sistema', 1100);
-  await loading('Inizializzazione moduli', 600);
-  await loading('Connessione database', 550);
-  await loading('Attivazione protocolli', 600);
-  await loading('Sincronizzazione', 500);
-  await progressBar('Finalizzazione', 900);
-  
-  console.log('\n');
-  console.log('\x1b[90m' + '━'.repeat(70) + '\x1b[0m');
-  console.log('\n');
-  
-  await sleep(200);
-  await pulse('                     #333NEVERDIES', 4);
-  
-  console.log('\n');
-  console.log('\x1b[90m' + '━'.repeat(70) + '\x1b[0m');
-  console.log('\n\n');
+    sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+        if (connection === 'close') {
+            const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+            console.log('Disconnesso, reconnect:', shouldReconnect);
+            if (shouldReconnect) start();
+        } else if (connection === 'open') {
+            console.log('🌑 Epclise-Bot si è risvegliato! Owner:', OWNER_NUMBER);
+        }
+    });
+
+    sock.ev.on('messages.upsert', async ({ messages }) => {
+        for (const m of messages) {
+            if (!m.message || m.key.fromMe) continue;
+
+            const from = m.key.remoteJid;
+            const sender = m.key.participant || from;
+            const senderNumber = sender.split('@')[0];
+            const isGroup = from.endsWith('@g.us');
+            const isOwner = senderNumber === OWNER_NUMBER;
+            const isOwnerPrivate = isOwner && !isGroup;
+
+            const text = m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || '';
+            const lower = text.trim().toLowerCase();
+
+            // --- COMANDI SOLO OWNER ---
+            if (isOwner && lower.startsWith('.')) {
+                await handleCommand(sock, lower, from, isGroup, isOwnerPrivate);
+                continue;
+            }
+
+            if (isOwner) continue;
+
+            // --- GRUPPI: RISPOSTA AL TAG ---
+            if (isGroup) {
+                if (!settings.gruppi || !settings.tagRespond) return;
+                const mentioned = m.message.extendedTextMessage?.contextInfo?.mentionedJid || [];
+                const botJid = sock.user.id.split(':')[0] + '@s.whatsapp.net';
+                const isTagged = mentioned.includes(botJid) || mentioned.includes(sock.user.id);
+
+                if (isTagged) {
+                    await sock.sendMessage(from, {
+                        text: `🌑 *Epclise-Bot...*\nIl custode è svanito nell'ombra.\nLa tua richiesta è stata vista. Quando tornerà, verrà soddisfatta.\nAttendi nel silenzio.`,
+                    }, { quoted: m });
+                }
+                return;
+            }
+
+            // --- PRIVATO: PRIMA VOLTA ---
+            if (!isGroup) {
+                if (!settings.priv) return;
+                if (firstPrivate.has(from)) return;
+                firstPrivate.add(from);
+                await sock.sendMessage(from, {
+                    text: `🌑 *Hai risvegliato Epclise-Bot...*\nIl custode non è in questo mondo al momento.\nIl tuo messaggio è stato sigillato nell'oscurità.\nQuando l'eclissi finirà, ti risponderà.\nNon scrivere ancora. Attendi.`
+                });
+            }
+        }
+    });
+
+    async function handleCommand(sock, cmd, from, isGroup, isOwnerPrivate) {
+        let reply = '';
+        const setAll = (val) => { settings.gruppi = val; settings.priv = val; };
+
+        // .menu SOLO IN PRIVATO
+        if (cmd === '.menu') {
+            if (!isOwnerPrivate) {
+                await sock.sendMessage(OWNER_JID, { text: '🌑 .menu funziona solo nel buio del privato.' });
+                return;
+            }
+            await sock.sendMessage(OWNER_JID, { text: MENU_TEXT });
+            return;
+        }
+
+        if (cmd === '.off' || cmd === '.off normale') { setAll(false); reply = '🌑 Epclise-Bot è sprofondato nel buio.'; }
+        else if (cmd === '.on' || cmd === '.on normale') { setAll(true); reply = '🌑 Epclise-Bot si è risvegliato dall\'ombra.'; }
+        else if (cmd === '.off gruppi') { settings.gruppi = false; reply = '🌑 Epclise-Bot ha abbandonato i gruppi.'; }
+        else if (cmd === '.on gruppi') { settings.gruppi = true; reply = '🌑 Epclise-Bot è tornato nei gruppi.'; }
+        else if (cmd === '.off priv') { settings.priv = false; reply = '🌑 Epclise-Bot ha chiuso le porte ai privati.'; }
+        else if (cmd === '.on priv') { settings.priv = true; reply = '🌑 Epclise-Bot ha riaperto le porte ai privati.'; }
+        else if (cmd === '.nr') { settings.tagRespond = false; reply = '🌑 Epclise-Bot non ascolterà più i tag. Silenzio assoluto.'; }
+        else if (cmd === '.yr') { settings.tagRespond = true; reply = '🌑 Epclise-Bot è tornato ad ascoltare i tag.'; }
+        else if (cmd === '.stato') { reply = `🌑 *STATO DI EPCLISE-BOT:*\nGruppi: ${settings.gruppi ? 'SVEGLIO' : 'DORME'}\nPrivati: ${settings.priv ? 'SVEGLIO' : 'DORME'}\nTag: ${settings.tagRespond ? 'ASCOLTA' : 'SILENZIO'}`; }
+        else return;
+
+        // Notifica SOLO in privato all'owner
+        await sock.sendMessage(OWNER_JID, { text: reply });
+        console.log(reply);
+    }
 }
 
-let isRunning = false;
-
-async function start(file) {
-  if (isRunning) return;
-  isRunning = true;
-
-  await epicStartup();
-
-  const args = [join(__dirname, file), ...process.argv.slice(2)];
-
-  console.log('\x1b[32m✓ Sistema pronto\x1b[0m');
-  console.log('\x1b[32m✓ Bot online\x1b[0m');
-  console.log('\x1b[32m✓ Tutti i sistemi operativi\x1b[0m\n');
-
-  setupMaster({
-    exec: args[0],
-    args: args.slice(1),
-  });
-
-  let processInstance = fork();
-
-  processInstance.on('message', (data) => {
-    console.log('\x1b[36m[→]\x1b[0m', data);
-    switch (data) {
-      case 'reset':
-        console.log('\x1b[33m\n⟳ Riavvio in corso...\x1b[0m\n');
-        processInstance.kill();
-        isRunning = false;
-        start(file);
-        break;
-      case 'uptime':
-        processInstance.send(process.uptime());
-        break;
-    }
-  });
-
-  processInstance.on('exit', (_, code) => {
-    isRunning = false;
-    console.error('\n\x1b[31m✖ Errore processo [' + code + ']\x1b[0m\n');
-
-    if (code !== 0) {
-      watchFile(args[0], () => {
-        unwatchFile(args[0]);
-        console.log('\x1b[32m↻ Recupero automatico...\x1b[0m\n');
-        start(file);
-      });
-    }
-  });
-
-}
-
-start('epclise.js');
+start();
